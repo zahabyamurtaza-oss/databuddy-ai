@@ -161,8 +161,22 @@ def load_knowledge_base(mode, documents_dir, cache_dir):
     return build_index(mode, documents_dir, cache_dir)
 
 
+def make_empty_chat():
+    """Create a fresh conversation for the current visitor/session."""
+    first_id = str(uuid.uuid4())
+    first_chat = {
+        "title": "New chat",
+        "messages": [],
+        "updated": time.time(),
+    }
+    return {first_id: first_chat}, first_id
+
+
 def save_chats():
-    """Save conversation messages and titles locally."""
+    """Persist chat history only in local mode, never in the shared cloud app."""
+    if get_mode() == "cloud":
+        return
+
     CHAT_DIR.mkdir(parents=True, exist_ok=True)
     payload = {
         "current_chat": st.session_state.current_chat,
@@ -175,7 +189,7 @@ def save_chats():
 
 
 def load_chats():
-    """Load saved conversations or create the first conversation."""
+    """Load saved local conversations or create a fresh conversation."""
     if CHAT_FILE.exists():
         try:
             with CHAT_FILE.open("r", encoding="utf-8") as file:
@@ -189,23 +203,30 @@ def load_chats():
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             pass
 
-    first_id = str(uuid.uuid4())
-    first_chat = {
-        "title": "New chat",
-        "messages": [],
-        "updated": time.time(),
-    }
-    return {first_id: first_chat}, first_id
+    return make_empty_chat()
 
 
-def init_state():
-    if "chats" not in st.session_state:
+def init_state(mode):
+    if mode == "cloud":
+        # Remove the legacy shared cloud history file created by older versions.
+        # This does not affect the local copy of the project or its chat history.
+        try:
+            CHAT_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
+        # Cloud chat history must never be loaded from or saved to a shared file.
+        # Initialize once for each visitor's Streamlit session.
+        if not st.session_state.get("_db_cloud_session_initialized", False):
+            st.session_state.chats, st.session_state.current_chat = make_empty_chat()
+            st.session_state.chat_documents = {}
+            st.session_state._db_cloud_session_initialized = True
+    elif "chats" not in st.session_state:
         st.session_state.chats, st.session_state.current_chat = load_chats()
         save_chats()
+
     if "pending_question" not in st.session_state:
         st.session_state.pending_question = ""
-    # Temporary document chunks are kept separately for each chat.
-    # They are not written to the permanent documents folder or chat-history file.
+    # Uploaded PDF chunks remain only in this visitor's session and chat.
     if "chat_documents" not in st.session_state:
         st.session_state.chat_documents = {}
 
@@ -296,10 +317,10 @@ def build_chat_index(base_index, chat_id, mode):
     }
 
 
-init_state()
 mode = get_mode()
 if mode not in ("local", "cloud"):
     mode = "local"
+init_state(mode)
 
 st.markdown(
     """
@@ -394,10 +415,17 @@ with st.sidebar:
             save_chats()
         st.rerun()
 
-    st.caption(
-        "Chat history is saved on this computer. PDFs attached to a chat are "
-        "temporary and are not added to the permanent knowledge base."
-    )
+    if mode == "cloud":
+        st.caption(
+            "Your chats are private to this browser session and are not shared "
+            "with other visitors. Cloud chat history is temporary. PDFs attached "
+            "to a chat are also temporary."
+        )
+    else:
+        st.caption(
+            "Chat history is saved on this computer. PDFs attached to a chat are "
+            "temporary and are not added to the permanent knowledge base."
+        )
 
 try:
     with st.spinner("Loading DataBuddy's DBMS knowledge base..."):
