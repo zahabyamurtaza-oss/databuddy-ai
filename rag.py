@@ -204,9 +204,15 @@ def rewrite_question(question, history, mode, api_key):
         f"CONVERSATION:\n{talk}\n\nLAST MESSAGE: {question}"
     )
     try:
-        return _chat([{"role": "user", "content": prompt}], mode, api_key, 600) or question
+        rewritten = _chat([{"role": "user", "content": prompt}], mode, api_key, 600) or question
     except Exception:
-        return question
+        rewritten = question
+    # Small models sometimes leave "it" unchanged, so add the previous question.
+    if rewritten == question and re.search(r"\b(it|its|that|this|them|those|more)\b", question.lower()):
+        previous = [m["content"] for m in history if m["role"] == "user"]
+        if previous:
+            return f"{previous[-1]} {question}"
+    return rewritten
 
 
 OUT_OF_SCOPE_REPLY = (
@@ -215,8 +221,27 @@ OUT_OF_SCOPE_REPLY = (
 )
 
 
+DB_WORDS = re.compile(
+    r"\b(sql|t-sql|dbms|rdbms|databases?|tables?|quer(y|ies)|(primary|foreign|candidate|composite) keys?|"
+    r"normali[sz]\w*|[123]nf|joins?|index(es)?|views?|schema|transactions?|acid|deadlocks?|triggers?|"
+    r"stored procedures?|tuples?|entit(y|ies)|constraints?|cardinality)\b",
+    re.IGNORECASE,
+)
+MIN_SCORE = 0.66  # FAISS similarity needed when the question has no database word
+
+
+def is_in_scope(question, chunks):
+    """Checked in code, so it works even if a small model ignores instructions."""
+    if DB_WORDS.search(question):
+        return True
+    return bool(chunks) and chunks[0]["score"] >= MIN_SCORE
+
+
 def generate_answer(question, retrieved_chunks, mode="local", api_key=None, has_attachment=False):
     """Return (answer, sources). Unrelated questions get no sources."""
+    if not has_attachment and not is_in_scope(question, retrieved_chunks):
+        return OUT_OF_SCOPE_REPLY, []
+
     context = "\n\n---\n\n".join(
         f"Source: {item['file']} | Page: {item['page']}\n{item['text']}"
         for item in retrieved_chunks
