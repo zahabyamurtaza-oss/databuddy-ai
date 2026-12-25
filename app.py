@@ -4,6 +4,7 @@ import time
 import uuid
 from pathlib import Path
 
+import numpy as np
 import streamlit as st
 
 from rag import (
@@ -11,9 +12,11 @@ from rag import (
     extract_pdf_bytes,
     split_into_chunks,
     create_embeddings,
+    add_to_index,
     retrieve_documents,
     generate_answer,
-    BM25Index,
+    rewrite_question,
+    small_talk_reply,
 )
 
 BASE_DIR = Path(__file__).parent
@@ -147,18 +150,25 @@ st.markdown(
 )
 
 
-def get_mode():
+def get_setting(name):
     try:
-        return st.secrets.get(
-            "DATABUDDY_MODE", os.getenv("DATABUDDY_MODE", "local")
-        ).lower()
+        value = st.secrets.get(name)
     except Exception:
-        return os.getenv("DATABUDDY_MODE", "local").lower()
+        value = None
+    return value or os.getenv(name)
+
+
+def get_mode():
+    """"cloud" writes answers with Groq, "local" with Ollama. Search is the same."""
+    mode = (get_setting("DATABUDDY_MODE") or "").lower()
+    if mode in ("local", "cloud"):
+        return mode
+    return "cloud" if get_setting("GROQ_API_KEY") else "local"
 
 
 @st.cache_resource(show_spinner=False)
-def load_knowledge_base(mode, documents_dir, cache_dir):
-    return build_index(mode, documents_dir, cache_dir)
+def load_knowledge_base(documents_dir, cache_dir):
+    return build_index(documents_dir, cache_dir)
 
 
 def make_empty_chat():
@@ -252,14 +262,14 @@ def make_chat_title(question):
 def render_sources(sources):
     if sources:
         with st.expander("📖 Sources used"):
-            for source in sources:
-                st.markdown(
-                    f"**{source.get('file', 'Document')}** · "
-                    f"Page {source.get('page', '?')}"
-                )
+            pages = dict.fromkeys(
+                (s.get("file", "Document"), s.get("page", "?")) for s in sources
+            )
+            for file_name, page in pages:
+                st.markdown(f"**{file_name}** · Page {page}")
 
 
-def add_chat_pdf(uploaded_file, chat_id, mode):
+def add_chat_pdf(uploaded_file, chat_id):
     """Read a PDF into this chat only; never save it in the main knowledge base."""
     file_bytes = uploaded_file.getvalue()
     pages = extract_pdf_bytes(file_bytes, uploaded_file.name)
@@ -271,55 +281,31 @@ def add_chat_pdf(uploaded_file, chat_id, mode):
             "Please use a text-based PDF rather than a scanned image PDF."
         )
 
-    if mode == "local":
-        new_embeddings = create_embeddings(
-            [item["text"] for item in new_chunks]
-        )
-    else:
-        new_embeddings = []
+    new_vectors = create_embeddings([item["text"] for item in new_chunks])
 
     chat_data = st.session_state.chat_documents.setdefault(
         chat_id,
-        {"chunks": [], "embeddings": [], "files": []},
+        {"chunks": [], "vectors": [], "files": []},
     )
     chat_data["chunks"].extend(new_chunks)
-    chat_data["embeddings"].extend(new_embeddings)
+    chat_data["vectors"].extend(new_vectors)
     if uploaded_file.name not in chat_data["files"]:
         chat_data["files"].append(uploaded_file.name)
 
     return len(new_chunks)
 
 
-def build_chat_index(base_index, chat_id, mode):
+def build_chat_index(base_index, chat_id):
     """Combine the permanent knowledge base with only the current chat's PDFs."""
-    chat_data = st.session_state.chat_documents.get(
-        chat_id, {"chunks": [], "embeddings": [], "files": []}
-    )
-    if not chat_data["chunks"]:
+    chat_data = st.session_state.chat_documents.get(chat_id)
+    if not chat_data or not chat_data["chunks"]:
         return base_index
-
-    combined_chunks = base_index["chunks"] + chat_data["chunks"]
-
-    if mode == "local":
-        combined_embeddings = (
-            base_index["embeddings"] + chat_data["embeddings"]
-        )
-        return {
-            **base_index,
-            "chunks": combined_chunks,
-            "embeddings": combined_embeddings,
-        }
-
-    return {
-        **base_index,
-        "chunks": combined_chunks,
-        "bm25": BM25Index(combined_chunks),
-    }
+    return add_to_index(
+        base_index, chat_data["chunks"], np.array(chat_data["vectors"], dtype=np.float32)
+    )
 
 
 mode = get_mode()
-if mode not in ("local", "cloud"):
-    mode = "local"
 init_state(mode)
 
 st.markdown(
@@ -374,9 +360,9 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
     if mode == "local":
-        st.caption("Local mode · Ollama · Can work offline")
+        st.caption("FAISS search · Ollama answers · Can work offline")
     else:
-        st.caption("Public mode · Groq API · Internet required")
+        st.caption("FAISS search · Groq answers · Internet required")
 
     st.caption(
         "The main DBMS knowledge base is managed by the app owner. "
@@ -430,7 +416,7 @@ with st.sidebar:
 try:
     with st.spinner("Loading DataBuddy's DBMS knowledge base..."):
         base_index = load_knowledge_base(
-            mode, str(DOCUMENTS_DIR), str(CACHE_DIR)
+            str(DOCUMENTS_DIR), str(CACHE_DIR)
         )
 except Exception as error:
     st.error(f"Could not load the knowledge base: {error}")
@@ -438,7 +424,7 @@ except Exception as error:
 
 chat_id = st.session_state.current_chat
 chat = st.session_state.chats[chat_id]
-chat_index = build_chat_index(base_index, chat_id, mode)
+chat_index = build_chat_index(base_index, chat_id)
 
 if not base_index["chunks"]:
     st.warning(
@@ -517,7 +503,7 @@ if uploaded_files:
     with st.spinner("Reading PDF attachment(s) for this chat..."):
         for uploaded_file in uploaded_files:
             try:
-                chunk_count = add_chat_pdf(uploaded_file, chat_id, mode)
+                chunk_count = add_chat_pdf(uploaded_file, chat_id)
                 st.success(
                     f"Attached {uploaded_file.name} to this chat "
                     f"({chunk_count} text section(s))."
@@ -528,7 +514,7 @@ if uploaded_files:
                 )
 
     # Refresh the temporary index after processing any attached documents.
-    chat_index = build_chat_index(base_index, chat_id, mode)
+    chat_index = build_chat_index(base_index, chat_id)
 
 if uploaded_files and not question:
     st.info(
@@ -537,95 +523,51 @@ if uploaded_files and not question:
     )
 
 if question:
-    if not chat_index["chunks"]:
-        st.warning(
-            "There are no readable DBMS documents available yet. "
-            "The app owner needs to add PDFs to the main documents folder."
-        )
-    else:
-        chat["messages"].append({"role": "user", "content": question})
-        if chat.get("title", "New chat") == "New chat":
-            chat["title"] = make_chat_title(question)
-        chat["updated"] = time.time()
-        save_chats()
+    greeting = small_talk_reply(question)
+    # Only real questions and answers are used to understand follow-ups.
+    history = [
+        {"role": m["role"], "content": m["content"]}
+        for m in chat["messages"]
+        if not m.get("skip")
+    ][-4:]
 
-        with st.chat_message("user"):
-            st.markdown(question)
+    chat["messages"].append(
+        {"role": "user", "content": question, "skip": bool(greeting)}
+    )
+    if not greeting and chat.get("title", "New chat") == "New chat":
+        chat["title"] = make_chat_title(question)
+    chat["updated"] = time.time()
+    save_chats()
 
-        with st.chat_message("assistant"):
-            status = st.status(
-                "Searching your DBMS documents...",
-                expanded=False,
-            )
-            start_time = time.perf_counter()
+    with st.chat_message("user"):
+        st.markdown(question)
+
+    with st.chat_message("assistant"):
+        reply = {"role": "assistant", "content": greeting, "sources": [], "skip": True}
+        if not greeting:
             try:
-                retrieved = retrieve_documents(
-                    question,
-                    chat_index,
-                    top_k=4,
-                )
-                status.update(
-                    label="Generating your answer...",
-                    state="running",
-                )
-
-                api_key = None
-                if mode == "cloud":
-                    try:
-                        api_key = st.secrets["GROQ_API_KEY"]
-                    except Exception:
-                        api_key = os.getenv("GROQ_API_KEY")
-
-                history = []
-                for old in chat["messages"][-5:-1]:
-                    if old["role"] in ("user", "assistant"):
-                        history.append(
-                            {
-                                "role": old["role"],
-                                "content": old["content"],
-                            }
-                        )
-
-                answer = generate_answer(
-                    question,
-                    retrieved,
-                    mode=mode,
-                    api_key=api_key,
-                    history=history,
-                )
-                elapsed = time.perf_counter() - start_time
-                status.update(
-                    label=f"Answered in {elapsed:.1f} seconds",
-                    state="complete",
-                )
-                st.markdown(answer)
-                render_sources(retrieved)
-                st.caption(f"Response time: {elapsed:.1f}s")
-
-                chat["messages"].append(
-                    {
-                        "role": "assistant",
-                        "content": answer,
-                        "sources": retrieved,
-                    }
-                )
-                chat["updated"] = time.time()
-                save_chats()
-
+                with st.spinner("Searching your documents and writing the answer..."):
+                    start_time = time.perf_counter()
+                    api_key = get_setting("GROQ_API_KEY") if mode == "cloud" else None
+                    full_question = rewrite_question(question, history, mode, api_key)
+                    retrieved = retrieve_documents(full_question, chat_index, top_k=4)
+                    answer, sources = generate_answer(
+                        full_question,
+                        retrieved,
+                        mode=mode,
+                        api_key=api_key,
+                        has_attachment=chat_id in st.session_state.chat_documents,
+                    )
+                    elapsed = time.perf_counter() - start_time
+                reply = {"role": "assistant", "content": answer, "sources": sources}
             except Exception as error:
-                status.update(
-                    label="Something went wrong",
-                    state="error",
-                )
-                st.error(
-                    f"DataBuddy could not complete the answer: {error}"
-                )
-                chat["messages"].append(
-                    {
-                        "role": "assistant",
-                        "content": f"I ran into an error: {error}",
-                        "sources": [],
-                    }
-                )
-                chat["updated"] = time.time()
-                save_chats()
+                reply["content"] = f"DataBuddy could not complete the answer: {error}"
+
+        st.markdown(reply["content"])
+        render_sources(reply["sources"])
+        if not reply.get("skip"):
+            st.caption(f"Response time: {elapsed:.1f}s")
+
+    chat["messages"].append(reply)
+    chat["updated"] = time.time()
+    save_chats()

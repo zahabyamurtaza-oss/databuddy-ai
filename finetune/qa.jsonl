@@ -1,0 +1,51 @@
+{"question": "What is data?", "answer": "Data is raw facts, such as names or numbers, that have not yet been given meaning."}
+{"question": "What is a database?", "answer": "A database is an organised collection of related data that can be stored, searched and updated."}
+{"question": "What is a DBMS?", "answer": "A DBMS is software that creates, manages and controls access to a database."}
+{"question": "Give examples of DBMS software.", "answer": "Microsoft SQL Server, MySQL, PostgreSQL and Oracle Database."}
+{"question": "Why use a DBMS instead of files?", "answer": "A DBMS reduces duplicate data, keeps data consistent, controls access and supports backup and concurrent users."}
+{"question": "What is data redundancy?", "answer": "Data redundancy is storing the same data in more than one place."}
+{"question": "What is data integrity?", "answer": "Data integrity means the data stays accurate and consistent."}
+{"question": "What is a relation?", "answer": "In the relational model, a relation is a table made of rows and columns."}
+{"question": "What is a tuple?", "answer": "A tuple is one row of a table."}
+{"question": "What is an attribute?", "answer": "An attribute is a column of a table."}
+{"question": "What is a domain?", "answer": "A domain is the set of allowed values for an attribute."}
+{"question": "What is a schema?", "answer": "A schema is the description of the structure of a database."}
+{"question": "What is a primary key?", "answer": "A primary key is a column or set of columns that uniquely identifies each row. It cannot be NULL."}
+{"question": "What is a foreign key?", "answer": "A foreign key is a column that refers to a primary or unique key, usually in another table, to link rows."}
+{"question": "Difference between primary key and foreign key?", "answer": "A primary key identifies rows in its own table. A foreign key refers to a key to create a relationship."}
+{"question": "What is a candidate key?", "answer": "A candidate key is a minimal set of columns that can uniquely identify a row."}
+{"question": "What is a composite key?", "answer": "A composite key is a key made of two or more columns."}
+{"question": "What is a unique constraint?", "answer": "It stops duplicate values in a column or set of columns."}
+{"question": "What is referential integrity?", "answer": "It means every foreign key value is NULL or matches an existing referenced key value."}
+{"question": "What is an entity?", "answer": "An entity is a real-world object or concept about which data is stored, such as a student."}
+{"question": "What is an ER diagram?", "answer": "An entity-relationship diagram shows entities, their attributes and the relationships between them."}
+{"question": "What is cardinality?", "answer": "Cardinality describes how many instances of one entity relate to another, such as one-to-many."}
+{"question": "How is a many-to-many relationship implemented?", "answer": "With a junction table that holds foreign keys to both tables."}
+{"question": "What is normalization?", "answer": "Normalization organises tables to reduce redundancy and avoid insert, update and delete anomalies."}
+{"question": "What is first normal form?", "answer": "A table is in 1NF when each cell holds a single value and there are no repeating groups."}
+{"question": "What is second normal form?", "answer": "A table is in 2NF when it is in 1NF and no non-key column depends on only part of a candidate key."}
+{"question": "What is third normal form?", "answer": "A table is in 3NF when it is in 2NF and non-key columns have no transitive dependency on the key."}
+{"question": "What is a functional dependency?", "answer": "Column B depends on column A when each value of A determines exactly one value of B."}
+{"question": "What is an update anomaly?", "answer": "When repeated data is changed in one place but not another, making it inconsistent."}
+{"question": "What is SQL?", "answer": "SQL is the language used to define, query and change data in relational databases."}
+{"question": "What is T-SQL?", "answer": "Transact-SQL is Microsoft's extension of SQL used by SQL Server."}
+{"question": "What is Microsoft SQL Server?", "answer": "It is Microsoft's relational database management system."}
+{"question": "What is DDL?", "answer": "Data Definition Language defines structures, using commands such as CREATE, ALTER and DROP."}
+{"question": "What is DML?", "answer": "Data Manipulation Language works with data, using commands such as INSERT, UPDATE and DELETE."}
+{"question": "How do you create a database in T-SQL?", "answer": "CREATE DATABASE School;"}
+{"question": "How do you create a table in T-SQL?", "answer": "CREATE TABLE Student (StudentID int PRIMARY KEY, Name nvarchar(100) NOT NULL);"}
+{"question": "How do you insert a row?", "answer": "INSERT INTO Student (StudentID, Name) VALUES (1, N'Ali');"}
+{"question": "How do you read all rows?", "answer": "SELECT * FROM Student;"}
+{"question": "How do you update a row?", "answer": "UPDATE Student SET Name = N'Sara' WHERE StudentID = 1;"}
+{"question": "How do you delete a row?", "answer": "DELETE FROM Student WHERE StudentID = 1;"}
+{"question": "What does the WHERE clause do?", "answer": "It filters rows using a condition."}
+{"question": "What does ORDER BY do?", "answer": "It sorts the result, ascending by default or descending with DESC."}
+{"question": "What does GROUP BY do?", "answer": "It groups rows with the same values so aggregates such as COUNT or SUM apply to each group."}
+{"question": "Difference between WHERE and HAVING?", "answer": "WHERE filters rows before grouping. HAVING filters groups after grouping."}
+{"question": "What is an inner join?", "answer": "It returns only rows that match in both tables."}
+{"question": "What is a left join?", "answer": "It returns all rows from the left table and matching rows from the right, with NULL where there is no match."}
+{"question": "What is NULL?", "answer": "NULL means a missing or unknown value. Test it with IS NULL."}
+{"question": "What is a view?", "answer": "A view is a saved query that can be used like a virtual table."}
+{"question": "What is an index?", "answer": "An index is a structure that speeds up finding rows, at the cost of storage and slower writes."}
+{"question": "What is a transaction?", "answer": "A transaction is a group of operations that succeed or fail as one unit."}
+{"question": "What does ACID stand for?", "answer": "Atomicity, Consistency, Isolation and Durability."}
