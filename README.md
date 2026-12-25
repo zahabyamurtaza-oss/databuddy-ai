@@ -38,7 +38,7 @@ GROQ_API_KEY = "your-key"
 
 ## Notes
 - PDFs attached in a chat are kept only for that session; they are not saved to `documents/`.
-- Online chat history lasts for the browser session. Local chat history is saved on your computer.
+- Chat history is saved in each visitor's own browser (localStorage). Other devices cannot see it.
 - Never commit API keys.
 
 ## Fine-tuning experiment

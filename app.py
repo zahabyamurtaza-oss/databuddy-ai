@@ -22,8 +22,6 @@ from rag import (
 BASE_DIR = Path(__file__).parent
 DOCUMENTS_DIR = BASE_DIR / "documents"
 CACHE_DIR = BASE_DIR / ".databuddy_cache"
-CHAT_DIR = BASE_DIR / ".databuddy_chats"
-CHAT_FILE = CHAT_DIR / "chat_history.json"
 
 st.set_page_config(
     page_title="DataBuddy AI",
@@ -182,57 +180,78 @@ def make_empty_chat():
     return {first_id: first_chat}, first_id
 
 
-def save_chats():
-    """Persist chat history only in local mode, never in the shared cloud app."""
-    if get_mode() == "cloud":
-        return
-
-    CHAT_DIR.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "current_chat": st.session_state.current_chat,
-        "chats": st.session_state.chats,
-    }
-    temporary_file = CHAT_FILE.with_suffix(".tmp")
-    with temporary_file.open("w", encoding="utf-8") as file:
-        json.dump(payload, file, ensure_ascii=False, indent=2)
-    temporary_file.replace(CHAT_FILE)
+# Chats are kept in the visitor's own browser (localStorage), so each phone or
+# computer sees only its own history. Nothing is written to a shared file.
+chat_storage = st.components.v2.component(
+    "databuddy_chat_storage",
+    js="""
+    export default ({ data, setStateValue }) => {
+        const key = "databuddy_chats_v1";
+        try {
+            if (data.save) window.localStorage.setItem(key, data.save);
+            if (data.load) setStateValue("stored", window.localStorage.getItem(key) || "");
+        } catch (error) {
+            if (data.load) setStateValue("stored", "");
+        }
+    };
+    """,
+)
 
 
 def load_chats():
-    """Load saved local conversations or create a fresh conversation."""
-    if CHAT_FILE.exists():
-        try:
-            with CHAT_FILE.open("r", encoding="utf-8") as file:
-                payload = json.load(file)
-            chats = payload.get("chats", {})
-            if isinstance(chats, dict) and chats:
-                current_id = payload.get("current_chat")
-                if current_id not in chats:
-                    current_id = next(reversed(chats))
-                return chats, current_id
-        except (OSError, json.JSONDecodeError, TypeError, ValueError):
-            pass
+    """Read this browser's saved chats once, when the page is opened."""
+    result = chat_storage(
+        data={"load": True, "save": ""},
+        key="chat_loader",
+        on_stored_change=lambda: None,
+    )
+    if result.stored is None:
+        st.caption("Loading your chats...")
+        st.stop()
 
+    try:
+        payload = json.loads(result.stored)
+        chats = payload["chats"]
+        if isinstance(chats, dict) and chats:
+            current_id = payload.get("current_chat")
+            if current_id not in chats:
+                current_id = next(reversed(chats))
+            return chats, current_id
+    except (json.JSONDecodeError, KeyError, TypeError):
+        pass
     return make_empty_chat()
 
 
-def init_state(mode):
-    if mode == "cloud":
-        # Remove the legacy shared cloud history file created by older versions.
-        # This does not affect the local copy of the project or its chat history.
-        try:
-            CHAT_FILE.unlink(missing_ok=True)
-        except OSError:
-            pass
-        # Cloud chat history must never be loaded from or saved to a shared file.
-        # Initialize once for each visitor's Streamlit session.
-        if not st.session_state.get("_db_cloud_session_initialized", False):
-            st.session_state.chats, st.session_state.current_chat = make_empty_chat()
-            st.session_state.chat_documents = {}
-            st.session_state._db_cloud_session_initialized = True
-    elif "chats" not in st.session_state:
+def save_chats():
+    """Write the newest 30 chats to this browser (attached PDFs are not saved)."""
+    newest = sorted(
+        st.session_state.chats.items(),
+        key=lambda item: item[1].get("updated", 0),
+        reverse=True,
+    )[:30]
+    chats = {
+        chat_id: {
+            **chat,
+            "messages": [
+                {
+                    **message,
+                    "sources": [
+                        {"file": s.get("file"), "page": s.get("page")}
+                        for s in message.get("sources", [])
+                    ],
+                }
+                for message in chat["messages"]
+            ],
+        }
+        for chat_id, chat in newest
+    }
+    payload = {"current_chat": st.session_state.current_chat, "chats": chats}
+    chat_storage(data={"load": False, "save": json.dumps(payload)}, key="chat_saver")
+
+
+def init_state():
+    if "chats" not in st.session_state:
         st.session_state.chats, st.session_state.current_chat = load_chats()
-        save_chats()
 
     if "pending_question" not in st.session_state:
         st.session_state.pending_question = ""
@@ -249,7 +268,6 @@ def create_new_chat():
         "updated": time.time(),
     }
     st.session_state.current_chat = new_id
-    save_chats()
 
 
 def make_chat_title(question):
@@ -306,7 +324,7 @@ def build_chat_index(base_index, chat_id):
 
 
 mode = get_mode()
-init_state(mode)
+init_state()
 
 st.markdown(
     """
@@ -351,7 +369,6 @@ with st.sidebar:
             help=title,
         ):
             st.session_state.current_chat = chat_id
-            save_chats()
             st.rerun()
 
     st.divider()
@@ -380,7 +397,6 @@ with st.sidebar:
         st.session_state.chats[st.session_state.current_chat]["updated"] = time.time()
         # Also remove this chat's temporary PDF context when its messages are cleared.
         st.session_state.chat_documents.pop(st.session_state.current_chat, None)
-        save_chats()
         st.rerun()
 
     if st.button(
@@ -398,20 +414,12 @@ with st.sidebar:
                 st.session_state.chats,
                 key=lambda item: st.session_state.chats[item].get("updated", 0),
             )
-            save_chats()
         st.rerun()
 
-    if mode == "cloud":
-        st.caption(
-            "Your chats are private to this browser session and are not shared "
-            "with other visitors. Cloud chat history is temporary. PDFs attached "
-            "to a chat are also temporary."
-        )
-    else:
-        st.caption(
-            "Chat history is saved on this computer. PDFs attached to a chat are "
-            "temporary and are not added to the permanent knowledge base."
-        )
+    st.caption(
+        "Your chats are saved in this browser only, so other devices cannot see them. "
+        "PDFs attached to a chat are temporary."
+    )
 
 try:
     with st.spinner("Loading DataBuddy's DBMS knowledge base..."):
@@ -537,7 +545,6 @@ if question:
     if not greeting and chat.get("title", "New chat") == "New chat":
         chat["title"] = make_chat_title(question)
     chat["updated"] = time.time()
-    save_chats()
 
     with st.chat_message("user"):
         st.markdown(question)
@@ -570,4 +577,5 @@ if question:
 
     chat["messages"].append(reply)
     chat["updated"] = time.time()
-    save_chats()
+
+save_chats()
